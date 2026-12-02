@@ -1530,7 +1530,7 @@ exports.getResult = async (req, res) => {
         Question.find({
           _id: { $in: allQuestionIds }
         })
-          .select("explanation")
+          .select("explanation correctAnswer")
           .lean(),
 
         // per question: how many first attempts answered it, how many of
@@ -1570,11 +1570,22 @@ exports.getResult = async (req, res) => {
 
     const explanationMap = {};
 
+    // The correct answer shown on the Solutions page comes from the question
+    // itself once the attempt is finished. An answer row's own copy can be
+    // missing (e.g. a question that was never visited, or a row created
+    // without it), which left the Solutions page with no correct option.
+    // Never revealed while the attempt is still running.
+    const correctAnswerMap = {};
+    const revealAnswers = attempt.status === "completed";
+
     questionDocs.forEach((q) => {
       explanationMap[String(q._id)] = {
         english: q.explanation?.en || "",
         hindi: q.explanation?.hi || ""
       };
+      if (revealAnswers) {
+        correctAnswerMap[String(q._id)] = q.correctAnswer || null;
+      }
     });
 
     const poolByQuestion = new Map(
@@ -1686,7 +1697,8 @@ exports.getResult = async (req, res) => {
 
           selectedOption: null,
 
-          correctAnswer: null,
+          correctAnswer:
+            correctAnswerMap[String(question.questionId)] || null,
 
           isCorrect: false,
 
@@ -1788,6 +1800,7 @@ exports.getResult = async (req, res) => {
             answer.selectedOption;
 
           analysis.correctAnswer =
+            correctAnswerMap[String(question.questionId)] ||
             answer.correctAnswer;
 
           analysis.isCorrect =
