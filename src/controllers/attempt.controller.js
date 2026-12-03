@@ -502,6 +502,9 @@ exports.getAttemptState = async (req, res) => {
 
       attemptType: attempt.attemptType,
 
+      // full test name, shown above the section name on the test screen
+      testTitle: setPaper?.title || null,
+
       status: attempt.status,
 
       startedAt: attempt.startedAt,
@@ -2258,6 +2261,10 @@ exports.getResult = async (req, res) => {
       attemptId,
 
       attemptType: attempt.attemptType,
+
+      // test name + when this attempt finished (shown on the result page)
+      testTitle: (await SetPaper.findById(attempt.testId).select("title").lean())?.title || null,
+      attemptedAt: attempt.updatedAt,
 
       improvement,
 
