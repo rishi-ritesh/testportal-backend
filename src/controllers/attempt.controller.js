@@ -11,11 +11,33 @@ const { storePaperCopy, paperOf, questionCounts } = require("../utils/paperCopy"
 const { poolAnswerStats } = require("../utils/poolStats");
 
 // =========================
+// MINIMUM DATA FOR STATS
+// =========================
+// Below these numbers a figure says nothing about the student or the question.
+
+// first attempts needed before a percentile is given (null → "—" on screen)
+const MIN_PERCENTILE_PARTICIPANTS = 10;
+
+// first-attempt answers needed before a question is rated easy / medium / hard
+const MIN_DIFFICULTY_ANSWERS = 30;
+
+function percentileFor(rank, totalParticipants) {
+  if (totalParticipants < MIN_PERCENTILE_PARTICIPANTS) return null;
+
+  return Number(
+    (
+      ((totalParticipants - rank) / totalParticipants) * 100
+    ).toFixed(2)
+  );
+}
+
+// =========================
 // LIVE RANK HELPER
 // =========================
 // Recomputes rank/percentile for a FIRST attempt against the current
 // first-attempt pool, so it stays correct as better performers finish.
-// Returns nulls for tests with no participants.
+// Returns nulls for tests with no participants; percentile is also null
+// below MIN_PERCENTILE_PARTICIPANTS.
 async function computeFirstAttemptRank(testId, finalScore) {
 
   const totalParticipants =
@@ -39,11 +61,7 @@ async function computeFirstAttemptRank(testId, finalScore) {
 
   const rank = better + 1;
 
-  const percentile = Number(
-    (
-      ((totalParticipants - rank) / totalParticipants) * 100
-    ).toFixed(2)
-  );
+  const percentile = percentileFor(rank, totalParticipants);
 
   return { rank, percentile, totalParticipants };
 }
@@ -64,11 +82,7 @@ function rankFromScores(scores, finalScore) {
 
   const rank = better + 1;
 
-  const percentile = Number(
-    (
-      ((totalParticipants - rank) / totalParticipants) * 100
-    ).toFixed(2)
-  );
+  const percentile = percentileFor(rank, totalParticipants);
 
   return { rank, percentile, totalParticipants };
 }
@@ -1152,19 +1166,7 @@ exports.submitSection = async (req, res) => {
           });
 
         const percentile =
-          totalParticipants > 0
-            ? Number(
-              (
-                (
-                  (
-                    totalParticipants -
-                    rank
-                  ) /
-                  totalParticipants
-                ) * 100
-              ).toFixed(2)
-            )
-            : 0;
+          percentileFor(rank, totalParticipants);
 
         // ✅ save rank data
         attempt.rank = rank;
@@ -2042,12 +2044,13 @@ exports.getResult = async (req, res) => {
         // DIFFICULTY
         // =========================
         // Empirical, based on the % of first-attempt answerers who got it
-        // right. With no answers yet there is no data → "unrated" (instead
-        // of misleadingly defaulting to "hard").
+        // right. No first attempt of this test yet → "unrated"; seen, but
+        // too few answers to judge → "medium" (shown as Moderate).
 
-        let difficulty = "unrated";
+        let difficulty =
+          totalCompletedAttempts > 0 ? "medium" : "unrated";
 
-        if (totalQuestionAttempts > 0) {
+        if (totalQuestionAttempts >= MIN_DIFFICULTY_ANSWERS) {
 
           if (correctRate >= 80) {
             difficulty = "easy";
