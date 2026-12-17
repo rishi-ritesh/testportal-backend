@@ -17,6 +17,38 @@ const slugify = (s) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+// Topic names compared loosely: "Art & Culture" = "art and culture" = "Art-Culture",
+// plurals ignored ("Blood Relations" = "Blood Relation").
+const topicKey = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/\band\b/g, " ")
+    .replace(/s\b/g, "")
+    .replace(/[^a-z0-9]+/g, "");
+
+// One SSC topic lives in exactly one place. Returns a message when the slug or the name
+// already belongs to another topic: in another subject (e.g. Partnership is Quant, not
+// Reasoning), or under a different slug in this subject ("Modern history" twice).
+// Switched-off topics count too, because their question codes still use the slug.
+async function topicClash({ subjectId, slug, name, excludeId }) {
+  const others = await Topic.find(excludeId ? { _id: { $ne: excludeId } } : {}).lean();
+  const subjects = await Subject.find({}, { name: 1 }).lean();
+  const subjectName = (id) => (subjects.find((s) => String(s._id) === String(id)) || {}).name || "another subject";
+  const key = topicKey(name);
+  for (const t of others) {
+    const sameSubject = String(t.subjectId) === String(subjectId);
+    const off = t.isActive ? "" : " (switched off)";
+    if (!sameSubject && (t.slug === slug || (key && topicKey(t.name) === key))) {
+      return `"${t.name}" already exists under ${subjectName(t.subjectId)}${off}. A topic belongs to one subject only: add the questions there.`;
+    }
+    if (sameSubject && t.slug !== slug && key && topicKey(t.name) === key) {
+      return `This subject already has "${t.name}" (slug "${t.slug}")${off}. Use that topic instead of a second one.`;
+    }
+  }
+  return null;
+}
+
 // Validates a question payload against everything the Question schema requires,
 // returning a clear message for the first problem found (or null if valid).
 // Shared by create + update so the two paths stay consistent and never fall
@@ -297,6 +329,19 @@ exports.createTopic = async (req, res) => {
       });
     }
 
+    const clash = await topicClash({ subjectId, slug, name });
+    if (clash) return res.status(409).json({ message: clash });
+
+    // Same slug, switched off: turn that topic back on instead of making a second one.
+    // A new topic would restart the question counter and clash with the old codes.
+    const old = await Topic.findOne({ subjectId, slug, isActive: false });
+    if (old) {
+      old.isActive = true;
+      old.name = name.trim();
+      await old.save();
+      return res.status(200).json(old);
+    }
+
     const topic = await Topic.create({ subjectId, name: name.trim(), slug });
     res.status(201).json(topic);
   } catch (err) {
@@ -372,6 +417,11 @@ exports.updateTopic = async (req, res) => {
 
         topic.slug = slug;
       }
+    }
+
+    if (topic.isModified("name") || topic.isModified("slug")) {
+      const clash = await topicClash({ subjectId: topic.subjectId, slug: topic.slug, name: topic.name, excludeId: topic._id });
+      if (clash) return res.status(409).json({ message: clash });
     }
 
     await topic.save();
